@@ -771,3 +771,15 @@ final class RosterFalsePositiveTests: XCTestCase {
         XCTAssertNotNil(RosterParser.parse("OZ7UV            JO65DH KST4Contest1263"))
     }
 }
+
+final class ReconnectPolicyTests: XCTestCase {
+    func testBacksOffAndCaps() {
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 1), 5)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 2), 10)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 3), 20)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 5), 80)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 6), 120)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 500), 120)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 0), 5)
+    }
+}

@@ -34,6 +34,7 @@ table with distance and beam heading from your own square.
 | User-list / roster parser | done — `/SHow USer`, prompt-delimited, unit-tested |
 | Scrollback backfill on join | done — `/SHOW MSG` |
 | Live room switching | done — `/CHAT`, no reconnect |
+| Auto-reconnect | done — TCP keepalive spots a dead link; logs back in with backoff, at once when the network or Mac wakes |
 | DX-cluster relay | done — serves spots on port 7373; verified feeding dxca |
 | Alert sounds | done — per event, plays even when frontmost, burst-suppressed |
 | Mention notifications | done — banner when not frontmost, plus Dock badge |

@@ -90,6 +90,11 @@ public final class KSTConnection: @unchecked Sendable {
     private var waitingSince: Date?
     private static let waitLimit: TimeInterval = 60
 
+    /// When the live connection's path stopped being viable, and how long
+    /// to give it to come back before declaring the session dead.
+    private var viableLostSince: Date?
+    private static let viabilityGrace: TimeInterval = 20
+
     /// NWError numbers seen in practice, in words. The raw
     /// "Network.NWError error 61" tells an operator nothing.
     static func describe(_ error: NWError) -> String {
@@ -150,8 +155,41 @@ public final class KSTConnection: @unchecked Sendable {
             // Plain TCP. The chat has no TLS on this port — the password
             // crosses the wire in clear, which is why the README tells you
             // to use a throwaway password here.
-            let conn = NWConnection(host: endpoint, port: nwPort, using: .tcp)
+            //
+            // TCP keepalive, because a network drop is otherwise silent:
+            // with nothing to send, a session whose path has gone just
+            // sits "connected" forever and never gets the chance to
+            // reconnect. With these numbers a dead link is noticed after
+            // about two minutes of silence (60 s idle + 4 probes × 15 s).
+            let tcp = NWProtocolTCP.Options()
+            tcp.enableKeepalive = true
+            tcp.keepaliveIdle = 60
+            tcp.keepaliveInterval = 15
+            tcp.keepaliveCount = 4
+            let conn = NWConnection(host: endpoint, port: nwPort,
+                                    using: NWParameters(tls: nil, tcp: tcp))
             self.connection = conn
+            self.viableLostSince = nil
+
+            // A ready connection whose path goes away (Wi-Fi off, cable
+            // out, router reboot) reports it here long before keepalive
+            // gives up. Give the path a short grace to come back, then
+            // drop the session so the app can reconnect cleanly.
+            conn.viabilityUpdateHandler = { [weak self] viable in
+                guard let self else { return }
+                if viable {
+                    self.viableLostSince = nil
+                } else if self.viableLostSince == nil {
+                    self.viableLostSince = Date()
+                    self.emit(.status("Network path lost — waiting for it to return…"))
+                    self.queue.asyncAfter(deadline: .now() + Self.viabilityGrace) { [weak self] in
+                        guard let self, self.viableLostSince != nil,
+                              self.phase != .closed, self.connection === conn else { return }
+                        self.finish(reason: "Network connection lost")
+                        conn.cancel()
+                    }
+                }
+            }
 
             conn.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }

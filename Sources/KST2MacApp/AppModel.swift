@@ -1,5 +1,7 @@
 import Foundation
 import SwiftUI
+import AppKit
+import Network
 import KSTCore
 
 @MainActor
@@ -56,6 +58,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var status: String = "Not connected"
     @Published private(set) var isConnected = false
     @Published private(set) var isInChat = false
+    /// True while a dropped session is waiting to log in again.
+    @Published private(set) var isReconnecting = false
     /// The server's own UTC clock, from its command prompt.
     @Published private(set) var serverTime: String = ""
     /// Set when the roster belongs to a room we have just left, until the
@@ -90,18 +94,54 @@ final class AppModel: ObservableObject {
     private var pump: Task<Void, Never>?
     private var rosterTimer: Task<Void, Never>?
 
+    // MARK: Auto-reconnect
+    //
+    // The operator pressed Connect and has not pressed Disconnect: that
+    // intent outlives any one TCP session. When a session drops on its
+    // own (network blip, router reboot, Mac asleep, server restart) the
+    // pane logs in again by itself, with backoff, until it is back in
+    // the room or the operator says stop.
+
+    /// The operator wants this pane in the chat.
+    private var wantsConnection = false
+    /// Set once a session has reached the room. Only then is a drop
+    /// worth retrying: a login that never got in (wrong password, bad
+    /// host) would just fail again every two minutes forever.
+    private var hadSession = false
+    /// Held in memory for the reconnect only while `wantsConnection`, so
+    /// a pane whose password is not saved in Keychain can still log back
+    /// in. Cleared on Disconnect.
+    private var sessionPassword: String?
+    private var reconnectAttempt = 0
+    private var reconnectTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var networkUp = true
+    private var wakeObserver: NSObjectProtocol?
+
     // MARK: - Connect / disconnect
 
+    /// Operator-initiated connect: from the button or the login sheet.
     func connect(password: String) {
+        cancelReconnect()
+        reconnectAttempt = 0
+        hadSession = false
+        wantsConnection = true
+        sessionPassword = password
+        startWatchingNetwork()
+        openSession(password: password)
+    }
+
+    private func openSession(password: String) {
         // Ask on first connect rather than at launch: the permission
         // prompt makes sense once there is something to be notified about.
         Notifier.shared.requestAuthorization()
 
         guard !callsign.isEmpty else {
             append(.local("Set your callsign in Settings first."))
+            wantsConnection = false
             return
         }
-        disconnect()
+        teardown()
 
         if savePassword {
             try? Keychain.setPassword(password, account: callsign)
@@ -118,7 +158,9 @@ final class AppModel: ObservableObject {
         let stream = conn.events
         pump = Task { [weak self] in
             for await event in stream {
-                guard let self else { return }
+                // Ignore a dead session's last words once a new one has
+                // replaced it, or its .disconnected would cancel the new.
+                guard let self, self.connection === conn else { return }
                 self.handle(event)
             }
         }
@@ -195,7 +237,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Operator-initiated disconnect: also stops any automatic reconnect.
     func disconnect() {
+        wantsConnection = false
+        hadSession = false
+        sessionPassword = nil
+        let wasReconnecting = isReconnecting
+        cancelReconnect()
+        stopWatchingNetwork()
+        teardown()
+        if wasReconnecting { status = "Not connected" }
+    }
+
+    private func teardown() {
         rosterTimer?.cancel()
         rosterTimer = nil
         connection?.disconnect()
@@ -277,6 +331,11 @@ final class AppModel: ObservableObject {
             upsert(station)
         case .loggedIn(let room):
             isInChat = true
+            hadSession = true
+            if reconnectAttempt > 0 {
+                append(.local("Back in \(room.title) after a dropped connection."))
+            }
+            reconnectAttempt = 0
             status = "In \(room.title) as \(callsign)"
             // Joining a busy room replays recent traffic; alerting on
             // messages sent before we arrived would be a volley of noise.
@@ -320,10 +379,121 @@ final class AppModel: ObservableObject {
             stationsAreStale = false
 
         case .disconnected(let reason):
+            rosterTimer?.cancel()
+            rosterTimer = nil
             isConnected = false
             isInChat = false
             status = reason.map { "Disconnected: \($0)" } ?? "Disconnected"
             append(.local(status))
+            if wantsConnection, hadSession {
+                scheduleReconnect()
+            } else {
+                wantsConnection = false
+                sessionPassword = nil
+                stopWatchingNetwork()
+            }
+        }
+    }
+
+    // MARK: - Reconnect
+
+    private func scheduleReconnect() {
+        reconnectTask?.cancel()
+        reconnectAttempt += 1
+        let delay = ReconnectPolicy.delay(attempt: reconnectAttempt)
+        isReconnecting = true
+        // Keeps the button amber and clickable as "Reconnecting…", so a
+        // click cancels the retry rather than starting a second session.
+        isConnected = true
+        status = networkUp
+            ? "Connection lost — reconnecting in \(Int(delay))s (attempt \(reconnectAttempt))"
+            : "Network down — will reconnect when it returns"
+        let attempt = reconnectAttempt
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.reconnectAttempt == attempt else { return }
+            // No point dialling out with no network; the path monitor
+            // fires the retry the moment it comes back.
+            guard self.networkUp else { return }
+            self.reconnectNow()
+        }
+    }
+
+    private func reconnectNow() {
+        guard wantsConnection, isReconnecting else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnecting = false
+        // Keychain first, so a password changed in the login sheet since
+        // is honoured; the in-memory copy covers "don't save password".
+        guard let password = storedPassword() ?? sessionPassword else {
+            wantsConnection = false
+            status = "Disconnected — press Connect to log in again"
+            return
+        }
+        append(.local("Reconnecting to \(room.title) (attempt \(reconnectAttempt))…"))
+        openSession(password: password)
+    }
+
+    private func cancelReconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnecting = false
+    }
+
+    /// Retry at once when the network or the Mac comes back, rather than
+    /// sitting out the rest of a two-minute backoff.
+    private func startWatchingNetwork() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let cameBack = up && !self.networkUp
+                self.networkUp = up
+                if !up, self.isReconnecting {
+                    self.status = "Network down — will reconnect when it returns"
+                }
+                if cameBack, self.isReconnecting {
+                    self.append(.local("Network is back."))
+                    self.reconnectSoon()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "net.vu2cpl.kst2mac.path"))
+        pathMonitor = monitor
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isReconnecting else { return }
+                self.reconnectSoon()
+            }
+        }
+    }
+
+    private func stopWatchingNetwork() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        networkUp = true
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        wakeObserver = nil
+    }
+
+    /// A short settle before dialling: DHCP and DNS are rarely ready the
+    /// instant the interface reports up.
+    private func reconnectSoon() {
+        let attempt = reconnectAttempt
+        reconnectTask?.cancel()
+        status = "Network is back — reconnecting…"
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, let self, self.reconnectAttempt == attempt else { return }
+            self.reconnectNow()
         }
     }
 

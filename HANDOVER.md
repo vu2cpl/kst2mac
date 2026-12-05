@@ -1,7 +1,7 @@
 # KST2Mac — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-08-28 · **Last updated:** 2026-10-09 · **Type:** generic (SwiftPM macOS app)
+**Created:** 2026-08-28 · **Last updated:** 2026-12-05 · **Type:** generic (SwiftPM macOS app)
 **Status:** v1.1.2 (2026-10-09, the update dialog no longer takes focus; v1.1.1 the same morning added the update check), notarised and public; installed at `/Applications/KST2Mac.app`. Chat, station list, DX spots and a cluster relay feeding dxca — all verified against live traffic, not documentation.
 
 ---
@@ -25,7 +25,7 @@ shack credit rule.
 `swift build` and `swift test` are clean (110 tests). `./build_app.sh`
 produces `build/KST2Mac.app`, verified to launch and render.
 
-**Working:** connect / login / join a room, live chat pane with own-call
+**Working:** connect / login / join a room, automatic reconnect after a dropped connection, live chat pane with own-call
 highlighting, composer with `/CQ` directed messages, station table with
 distance + bearing from the operator's locator, password in Keychain,
 room + host + port in Settings.
@@ -1049,6 +1049,34 @@ from the downloaded zip and relaunched with `open`. KST2Mac does not
 auto-connect, so it waited for Connect. `CFBundleVersion` 3 → 4. Manoj
 tested the installed 1.1.2 the same morning ("mac expert, kst2mac,
 jtdx vu, mshv all tested").
+
+**2026-12-05 — auto-reconnect and keepalive (not yet released).** Manoj:
+"after a network drop [it] doesn't login auto". Two causes. The app had
+no reconnect at all — `.disconnected` set the status and stopped. And a
+drop was often never noticed: an idle TCP session whose path has gone
+just sits "connected", since nothing is sent to fail.
+
+- **`KSTConnection`** now turns on TCP keepalive (60 s idle, 4 probes
+  × 15 s, so a dead link surfaces in about two minutes) and watches
+  `viabilityUpdateHandler`: a ready connection whose path stays non-viable
+  for 20 s is finished with "Network connection lost".
+- **`AppModel`** remembers that the operator wants the pane connected.
+  An unexpected drop, *after the session had reached the room*, schedules a
+  reconnect with `ReconnectPolicy` backoff (5, 10, 20, 40, 80 s, then every
+  120 s, forever). A login that never got in is not retried, so a wrong
+  password does not loop. The password comes from Keychain, falling back to
+  an in-memory copy kept only while the pane wants a connection (cleared on
+  Disconnect), so "don't save password" panes reconnect too.
+- `NWPathMonitor` and `NSWorkspace.didWakeNotification` retry 3 s after
+  the network or the Mac comes back, instead of waiting out the backoff;
+  with no network the timer does not dial. Both run only while the pane
+  wants a connection.
+- The button reads **Reconnecting…** (amber) while waiting; clicking it
+  cancels, as Disconnect. The chat log notes each attempt and "Back in
+  <room> after a dropped connection."
+- `swift test`: 111 pass (new `ReconnectPolicyTests`). Built, but **not yet
+  tested against a real drop** — test by switching Wi-Fi off for a minute
+  with a pane in a room, and by sleeping the Mac.
 
 ## Open items
 

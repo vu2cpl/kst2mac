@@ -28,6 +28,7 @@ struct ContentView: View {
     /// What this pane is doing, in one word and one colour.
     private var connectLabel: String {
         if model.isInChat { return "Disconnect" }
+        if model.isReconnecting { return "Reconnecting…" }
         if model.isConnected { return "Connecting…" }
         return "Connect"
     }
