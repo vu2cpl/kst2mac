@@ -2,7 +2,7 @@
 *For continuation in a new Claude session*
 
 **Created:** 2026-08-28 · **Last updated:** 2026-12-05 · **Type:** generic (SwiftPM macOS app)
-**Status:** v1.1.2 (2026-10-09, the update dialog no longer takes focus; v1.1.1 the same morning added the update check), notarised and public; installed at `/Applications/KST2Mac.app`. Chat, station list, DX spots and a cluster relay feeding dxca — all verified against live traffic, not documentation.
+**Status:** v1.1.3 (2026-12-05, automatic reconnect after a dropped connection), notarised and public; installed at `/Applications/KST2Mac.app`. Chat, station list, DX spots and a cluster relay feeding dxca — all verified against live traffic, not documentation.
 
 ---
 
@@ -1050,7 +1050,7 @@ auto-connect, so it waited for Connect. `CFBundleVersion` 3 → 4. Manoj
 tested the installed 1.1.2 the same morning ("mac expert, kst2mac,
 jtdx vu, mshv all tested").
 
-**2026-12-05 — auto-reconnect and keepalive (not yet released).** Manoj:
+**2026-12-05 — auto-reconnect and keepalive (released in v1.1.3).** Manoj:
 "after a network drop [it] doesn't login auto". Two causes. The app had
 no reconnect at all — `.disconnected` set the status and stopped. And a
 drop was often never noticed: an idle TCP session whose path has gone
@@ -1077,6 +1077,23 @@ just sits "connected", since nothing is sent to fail.
 - `swift test`: 111 pass (new `ReconnectPolicyTests`). Built, but **not yet
   tested against a real drop** — test by switching Wi-Fi off for a minute
   with a pane in a room, and by sleeping the Mac.
+
+**2026-12-05 — v1.1.3 released and installed** (the entry above; Manoj:
+"Release 1.1.3"). https://github.com/vu2cpl/kst2mac/releases/tag/v1.1.3 —
+tag on `9ad3f89`, asset `KST2Mac-1.1.3.zip` (1,272,111 bytes), SHA-256
+`1d5b30e589f1a3ee86c6cb3a26313c975f0c134431b518f900ae4698d491a01b`.
+`notarize.sh` unchanged: universal, `minos 13.0`, `sdk 27.2`, notarisation
+Accepted (submission `fb26bec2-97ba-4f9f-91bb-f4a1f4e10c3e`), stapled.
+Downloaded back (with `curl`: `gh release download` hung for minutes on
+this 1.2 MB file and was killed) and unpacked with `ditto -x -k`:
+`codesign --strict`, `spctl` (Notarized Developer ID) and `stapler
+validate` pass, version 1.1.3 (build 5), binary identical to the build.
+`swift test`: 111 pass. Installed: 1.1.2 quit with AppleScript `quit`
+(logs out of the chat), old bundle to the Trash as
+`KST2Mac.app-prev-20261205-084204`, 1.1.3 put in with `ditto` and
+relaunched. KST2Mac does not auto-connect at launch, so press Connect once;
+from then on drops reconnect by themselves. Not yet tested against a real
+drop.
 
 ## Open items
 
@@ -1143,6 +1160,9 @@ just sits "connected", since nothing is sent to fail.
 
    **v1.1.2 released 2026-10-09** — the update dialog no longer takes
    focus and has no default button. Same chain, `notarize.sh` unchanged.
+
+   **v1.1.3 released 2026-12-05** — automatic reconnect and TCP
+   keepalive. Same chain, `notarize.sh` unchanged.
 
    For the next release: bump `CFBundleShortVersionString` (and
    `CFBundleVersion`) in `Sources/KST2MacApp/Info.plist`, run
