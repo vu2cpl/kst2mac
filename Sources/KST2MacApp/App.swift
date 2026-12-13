@@ -72,6 +72,9 @@ struct ChatWindow: View {
 
     @StateObject private var store = SessionStore.shared
     @State private var paneIDs: [UUID] = []
+    /// Identifies this window to the store, which tracks what each open
+    /// window shows so a closed window's live sessions can be adopted.
+    @State private var windowToken = UUID()
     /// Survives a window restore, so reopening finds the same panes.
     @SceneStorage("paneIDs") private var storedIDs: String = ""
 
@@ -111,9 +114,16 @@ struct ChatWindow: View {
         }
         .focusedSceneValue(\.addPane, addPane)
         .focusedSceneValue(\.probeTarget, models.first(where: \.isInChat))
-        .onAppear(perform: restore)
+        .onAppear {
+            restore()
+            store.show(paneIDs, in: windowToken)
+        }
+        .onDisappear {
+            store.windowClosed(windowToken)
+        }
         .onChange(of: paneIDs) { _ in
             storedIDs = paneIDs.map(\.uuidString).joined(separator: ",")
+            store.show(paneIDs, in: windowToken)
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -205,9 +215,11 @@ struct ChatWindow: View {
         guard paneIDs.isEmpty else { return }
         // A window opened around existing sessions (a floated pane) takes
         // its ids from the scene value; a restored window takes them from
-        // scene storage; a genuinely new window gets a fresh session.
+        // scene storage; a new window first adopts any live sessions a
+        // closed window left behind, and only otherwise starts fresh.
         let source = seed.isEmpty ? storedIDs : seed
-        let ids = source.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+        var ids = source.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+        if ids.isEmpty { ids = store.adoptOrphans() }
         paneIDs = ids.isEmpty ? [store.newSession()] : ids
     }
 

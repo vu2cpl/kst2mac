@@ -1,7 +1,7 @@
 # KST2Mac — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-08-28 · **Last updated:** 2026-12-05 · **Type:** generic (SwiftPM macOS app)
+**Created:** 2026-08-28 · **Last updated:** 2026-12-14 · **Type:** generic (SwiftPM macOS app)
 **Status:** v1.1.3 (2026-12-05, automatic reconnect after a dropped connection), notarised and public; installed at `/Applications/KST2Mac.app`. Chat, station list, DX spots and a cluster relay feeding dxca — all verified against live traffic, not documentation.
 
 ---
@@ -1094,6 +1094,48 @@ validate` pass, version 1.1.3 (build 5), binary identical to the build.
 relaunched. KST2Mac does not auto-connect at launch, so press Connect once;
 from then on drops reconnect by themselves. Not yet tested against a real
 drop.
+
+**2026-12-14 — a closed window's sessions stayed logged in, out of sight
+(not yet released).** Manoj, nine days after 1.1.3: "it again had logged
+out. why?", then "its still is logged out". It was not the network. The
+1.1.3 process was still running with **three** live ON4KST sessions
+(`netstat` / `nettop`: three ESTABLISHED to `5.196.193.63:23000`, data
+flowing; `lsof` does not list them, because Network.framework's user-space
+stack uses skywalk channel flows, not sockets — use `netstat -anv` or
+`nettop`). The only window, minimised, showed one pane "Not connected" while
+the VU2CPL badge was green.
+
+Cause: sessions live in `SessionStore`, not in windows (so a pane can float
+without dropping), and nothing tracked which sessions a window showed.
+Closing a window with the red button left its panes logged in, invisible
+and unreachable; the next window (Dock click, or New chat window) started a
+fresh disconnected pane — "logged out" — and pressing Connect there added
+yet another login (`C510` at 01:33 on 14-12). The Network log
+(`log show --predicate 'processID == <pid> AND subsystem ==
+"com.apple.network"'`) also showed, on 13-12 from 12:19 to 13:49, two
+sessions reset by the server together every 2–40 minutes, each time
+reconnected 5 s later by 1.1.3. Likely the hidden logins exceeding what
+ON4KST allows one callsign, so logins knocked each other off; **inferred,
+not confirmed** (the server's reason line went to an invisible pane, and the
+log retains only about a day and a half).
+
+Fix: `SessionStore` records what each window shows (`show(_:in:)`, a
+per-window token, from `onAppear` / `onChange(of: paneIDs)`), and
+`windowClosed(_:)` (from `onDisappear`) drops the closed window's
+never-connected or disconnected sessions and keeps live ones (connected,
+logging in, or waiting to reconnect). A new window with no seed and no
+scene storage first `adoptOrphans()`, in creation order, before starting a
+fresh pane, so clicking the Dock after closing the window brings the chats
+back as they were.
+
+Tested locally against a fake ON4KST server (a small Python telnet stub on
+127.0.0.1 giving the three prompts and a welcome line), with the build run
+under a test bundle id (`net.vu2cpl.kst2mac.test`) and `-host` / `-port` /
+`-callsign` launch arguments, so the live app and its settings were not
+touched: two connected panes, red-button close, New chat window → both
+panes back, connected, with traffic; server reset of both → both back in
+6 s; an unconnected third pane is dropped on close, not adopted.
+`swift test`: 111 pass. Not yet tested on the live chat.
 
 ## Open items
 

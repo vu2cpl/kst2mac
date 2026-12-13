@@ -33,12 +33,30 @@ final class SessionStore: ObservableObject {
 
     private var watchers: [UUID: AnyCancellable] = [:]
 
+    /// Sessions in the order they were created, so adopted panes keep
+    /// their old top-to-bottom order.
+    private var order: [UUID] = []
+
+    /// Which sessions each open window is showing, keyed by a token the
+    /// window makes for itself.
+    ///
+    /// Needed because closing a window does not end its sessions: they
+    /// live here, not in the window. Before 1.1.4 nothing tracked that,
+    /// so a closed window's panes stayed logged in to ON4KST with nothing
+    /// on screen to show or stop them, and the next window opened with a
+    /// fresh, disconnected pane that read as "logged out". Worse, each
+    /// hidden login used one of the few sessions ON4KST allows a
+    /// callsign, so the server began resetting connections and the
+    /// reconnect logic and the hidden sessions knocked each other off.
+    private var shown: [UUID: [UUID]] = [:]
+
     /// The session for `id`, created on first use. Creating on demand is
     /// what lets a window be restored from ids alone.
     func model(for id: UUID) -> AppModel {
         if let existing = models[id] { return existing }
         let created = AppModel()
         models[id] = created
+        order.append(id)
         watchers[id] = Publishers.MergeMany(
             created.$isInChat.map { _ in () }.eraseToAnyPublisher(),
             created.$room.map { _ in () }.eraseToAnyPublisher(),
@@ -70,11 +88,44 @@ final class SessionStore: ObservableObject {
     func discard(_ id: UUID) {
         models[id]?.disconnect()
         models.removeValue(forKey: id)
+        order.removeAll { $0 == id }
         watchers.removeValue(forKey: id)
         refreshSummary()
     }
 
     func exists(_ id: UUID) -> Bool { models[id] != nil }
+
+    // MARK: - Windows
+
+    /// A window reports the panes it is showing, whenever they change.
+    func show(_ ids: [UUID], in window: UUID) {
+        shown[window] = ids
+    }
+
+    /// A window has closed. Its live sessions stay connected, waiting for
+    /// the next window to adopt them; sessions that were never connected
+    /// (or that the operator disconnected) are dropped, so closed windows
+    /// leave nothing behind.
+    func windowClosed(_ window: UUID) {
+        guard let ids = shown.removeValue(forKey: window) else { return }
+        let elsewhere = Set(shown.values.joined())
+        for id in ids where !elsewhere.contains(id) {
+            if let model = models[id], !model.isConnected {
+                discard(id)
+            }
+        }
+    }
+
+    /// Live sessions no window is showing — left behind by a closed
+    /// window. A new window takes them instead of starting a fresh,
+    /// disconnected pane, so clicking the Dock icon after closing the
+    /// window brings the chats back exactly as they were.
+    func adoptOrphans() -> [UUID] {
+        let visible = Set(shown.values.joined())
+        return order.filter { id in
+            !visible.contains(id) && (models[id]?.isConnected ?? false)
+        }
+    }
 
     /// Ask every connected session to turn spots on — used when the relay
     /// is switched on while panes are already in a chat.
