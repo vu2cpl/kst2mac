@@ -2,7 +2,7 @@
 *For continuation in a new Claude session*
 
 **Created:** 2026-08-28 · **Last updated:** 2026-12-14 · **Type:** generic (SwiftPM macOS app)
-**Status:** v1.1.3 (2026-12-05, automatic reconnect after a dropped connection), notarised and public; installed at `/Applications/KST2Mac.app`. Chat, station list, DX spots and a cluster relay feeding dxca — all verified against live traffic, not documentation.
+**Status:** v1.1.4 (2026-12-14, a closed window's chats come back in the next window; v1.1.3 on 2026-12-05 added automatic reconnect), notarised and public; installed at `/Applications/KST2Mac.app`. Chat, station list, DX spots and a cluster relay feeding dxca — all verified against live traffic, not documentation.
 
 ---
 
@@ -1096,7 +1096,7 @@ from then on drops reconnect by themselves. Not yet tested against a real
 drop.
 
 **2026-12-14 — a closed window's sessions stayed logged in, out of sight
-(not yet released).** Manoj, nine days after 1.1.3: "it again had logged
+(released in v1.1.4).** Manoj, nine days after 1.1.3: "it again had logged
 out. why?", then "its still is logged out". It was not the network. The
 1.1.3 process was still running with **three** live ON4KST sessions
 (`netstat` / `nettop`: three ESTABLISHED to `5.196.193.63:23000`, data
@@ -1136,6 +1136,20 @@ touched: two connected panes, red-button close, New chat window → both
 panes back, connected, with traffic; server reset of both → both back in
 6 s; an unconnected third pane is dropped on close, not adopted.
 `swift test`: 111 pass. Not yet tested on the live chat.
+
+**2026-12-14 — v1.1.4 released and installed** (the entry above; Manoj:
+"Release 1.1.4"). https://github.com/vu2cpl/kst2mac/releases/tag/v1.1.4 —
+asset `KST2Mac-1.1.4.zip` (1,286,405 bytes), SHA-256
+`4577e3aa6b95463f6cb97571936c5841c913d872046df188464b8336fb133ca6`.
+`notarize.sh` unchanged: universal, `minos 13.0`, `sdk 27.2`, notarisation
+Accepted (submission `30fcf656-3d66-4bdd-b6bd-1b0ec4cffc38`), stapled.
+Downloaded back with `curl` and unpacked with `ditto -x -k`: `codesign
+--strict`, `spctl` (Notarized Developer ID) and `stapler validate` pass,
+version 1.1.4 (build 6), binary identical to the build. Installed: 1.1.3
+quit with AppleScript `quit`, which logged out its three hidden sessions
+(no ESTABLISHED connections to ON4KST left afterwards), old bundle to the
+Trash as `KST2Mac.app-prev-20261214-023834`, 1.1.4 put in with `ditto` and
+relaunched. Press Connect once; not yet tested on the live chat.
 
 ## Open items
 
@@ -1205,6 +1219,9 @@ panes back, connected, with traffic; server reset of both → both back in
 
    **v1.1.3 released 2026-12-05** — automatic reconnect and TCP
    keepalive. Same chain, `notarize.sh` unchanged.
+
+   **v1.1.4 released 2026-12-14** — a closed window's live sessions are
+   adopted by the next window. Same chain, `notarize.sh` unchanged.
 
    For the next release: bump `CFBundleShortVersionString` (and
    `CFBundleVersion`) in `Sources/KST2MacApp/Info.plist`, run
