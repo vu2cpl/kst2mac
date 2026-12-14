@@ -1151,6 +1151,17 @@ quit with AppleScript `quit`, which logged out its three hidden sessions
 Trash as `KST2Mac.app-prev-20261214-023834`, 1.1.4 put in with `ditto` and
 relaunched. Press Connect once; not yet tested on the live chat.
 
+**2026-12-14 — 1.1.3 + 1.1.4 confirmed on the live chat** (from `netstat
+-anv` and the `com.apple.network` log of PID 9338, not the UI). Connected
+02:39. The server reset the session at 10:25:10 (after 7 h 46 min), at
+10:25:41 (25 s after the reconnect) and at 11:23:49 ("Connection reset by
+peer"; the Mac neither slept nor lost the network). Each time the app was
+back in about 5 s. Manoj then closed and reopened the window at about
+11:24. No new login was made, and the one session that was live (C10,
+connected 11:23:55) stayed the only connection, so the reopened window
+took it over. Why ON4KST resets sessions is still not known; they come
+every few hours, sometimes twice in a row.
+
 ## Open items
 
 **Ready to build**
